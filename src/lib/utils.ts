@@ -760,8 +760,14 @@ export async function connectToRemoteServer(
         // out if we're actually talking to an HTTP server or not.
         debugLog('Creating test transport for HTTP-only connection test')
         probeTransport = new StreamableHTTPClientTransport(url, { authProvider, requestInit: { headers } })
+        seedAuthDiscovery(probeTransport, (authProvider as { resourceMetadataUrl?: string }).resourceMetadataUrl)
         const testClient = new Client({ name: 'mcp-remote-fallback-test', version: '0.0.0' }, { capabilities: {} })
         await testClient.connect(probeTransport)
+        // The probe has done its job. Left open, it keeps a listening GET stream of its own for
+        // the life of the proxy, and when the access token expires that forgotten stream runs
+        // its own auth flow next to the main transport's: a second refresh racing the first,
+        // and a browser prompt nobody is waiting for.
+        await testClient.close().catch(() => {})
       }
     }
     log(`Connected to remote server using ${transport.constructor.name}`)
