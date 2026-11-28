@@ -85,6 +85,7 @@ async function runClient(
     serverUrlHash,
     authorizationServerMetadata: discoveryResult.authorizationServerMetadata,
     protectedResourceMetadata: discoveryResult.protectedResourceMetadata,
+    resourceMetadataUrl: discoveryResult.resourceMetadataUrl,
     wwwAuthenticateScope: discoveryResult.wwwAuthenticateScope,
   })
 
