@@ -8,7 +8,7 @@ import { OAuthClientInformationFull, OAuthClientInformationFullSchema } from '@m
 import { OAuthCallbackServerOptions, StaticOAuthClientInformationFull, StaticOAuthClientMetadata } from './types'
 import { getConfigDir, getConfigFilePath, readJsonFile } from './mcp-auth-config'
 import {
-  discoverProtectedResourceMetadata,
+  discoverProtectedResourceMetadataWithSource,
   parseWWWAuthenticateHeader,
   getAuthorizationServerUrl,
   type ProtectedResourceMetadata,
@@ -496,6 +496,8 @@ export interface OAuthServerDiscoveryResult {
   authorizationServerMetadata?: AuthorizationServerMetadata
   /** Protected resource metadata (if discovered) */
   protectedResourceMetadata?: ProtectedResourceMetadata
+  /** The URL the protected resource metadata was served from (if discovered) */
+  resourceMetadataUrl?: string
   /** Scope extracted from WWW-Authenticate header */
   wwwAuthenticateScope?: string
 }
@@ -568,7 +570,8 @@ export async function discoverOAuthServerInfo(
   }
 
   // Step 2: Discover Protected Resource Metadata
-  const protectedResourceMetadata = await discoverProtectedResourceMetadata(serverUrl, wwwAuthenticateHeader)
+  const discoveredResource = await discoverProtectedResourceMetadataWithSource(serverUrl, wwwAuthenticateHeader)
+  const protectedResourceMetadata = discoveredResource?.metadata
 
   // Step 3: Determine authorization server URL
   let authorizationServerUrl: string
@@ -598,6 +601,7 @@ export async function discoverOAuthServerInfo(
     authorizationServerUrl,
     authorizationServerMetadata,
     protectedResourceMetadata,
+    resourceMetadataUrl: discoveredResource?.url,
     wwwAuthenticateScope,
   }
 }
@@ -633,9 +637,41 @@ export function adoptProbeAuthDiscovery(transport: Transport, probeTransport: Tr
   if (!probeTransport) return false
   const probed = probeTransport as { _resourceMetadataUrl?: URL; _scope?: string }
   const main = transport as { _resourceMetadataUrl?: URL; _scope?: string }
-  if (!probed._resourceMetadataUrl || main._resourceMetadataUrl) return false
-  main._resourceMetadataUrl = probed._resourceMetadataUrl
+  if (!probed._resourceMetadataUrl) return false
+  // The scope is adopted on its own: the main transport may already hold the URL from
+  // seedAuthDiscovery, which knows nothing about the scope of this particular 401.
   if (probed._scope && !main._scope) main._scope = probed._scope
+  if (main._resourceMetadataUrl) return false
+  main._resourceMetadataUrl = probed._resourceMetadataUrl
+  return true
+}
+
+/**
+ * Gives a new transport the protected resource metadata URL found at startup.
+ *
+ * The SDK transports learn that URL only from the WWW-Authenticate header of a 401 on a POST.
+ * A session that starts with valid tokens never sees one, and when the access token later
+ * expires on the listening GET stream the SDK runs its auth flow without the URL: it looks
+ * for the metadata on the resource host's standard well-known paths, and on a host that does
+ * not serve them there it takes the resource host itself for the authorization server. The
+ * silent refresh then goes to `<resource-host>/token` and fails, and the user is sent to
+ * `<resource-host>/authorize`, which does not exist.
+ *
+ * Reaches into the SDK transports' private `_resourceMetadataUrl` field, like
+ * adoptProbeAuthDiscovery above.
+ *
+ * @param transport The transport about to be connected
+ * @param resourceMetadataUrl The URL the metadata was served from at startup, if any
+ * @returns true when the transport was given the URL
+ */
+export function seedAuthDiscovery(transport: Transport, resourceMetadataUrl: string | undefined): boolean {
+  const main = transport as { _resourceMetadataUrl?: URL }
+  if (!resourceMetadataUrl || main._resourceMetadataUrl) return false
+  try {
+    main._resourceMetadataUrl = new URL(resourceMetadataUrl)
+  } catch {
+    return false
+  }
   return true
 }
 
@@ -699,6 +735,10 @@ export async function connectToRemoteServer(
         requestInit: { headers },
       })
 
+  if (seedAuthDiscovery(transport, (authProvider as { resourceMetadataUrl?: string }).resourceMetadataUrl)) {
+    debugLog('Gave the transport the resource metadata URL found at startup')
+  }
+
   // In the null-client path the 401 (and its WWW-Authenticate resource_metadata URL) lands on the
   // one-off probe transport, not `transport` — finishAuth on `transport` would then re-discover from
   // scratch and can end up exchanging the code against the resource host instead of the real AS.
@@ -720,8 +760,14 @@ export async function connectToRemoteServer(
         // out if we're actually talking to an HTTP server or not.
         debugLog('Creating test transport for HTTP-only connection test')
         probeTransport = new StreamableHTTPClientTransport(url, { authProvider, requestInit: { headers } })
+        seedAuthDiscovery(probeTransport, (authProvider as { resourceMetadataUrl?: string }).resourceMetadataUrl)
         const testClient = new Client({ name: 'mcp-remote-fallback-test', version: '0.0.0' }, { capabilities: {} })
         await testClient.connect(probeTransport)
+        // The probe has done its job. Left open, it keeps a listening GET stream of its own for
+        // the life of the proxy, and when the access token expires that forgotten stream runs
+        // its own auth flow next to the main transport's: a second refresh racing the first,
+        // and a browser prompt nobody is waiting for.
+        await testClient.close().catch(() => {})
       }
     }
     log(`Connected to remote server using ${transport.constructor.name}`)

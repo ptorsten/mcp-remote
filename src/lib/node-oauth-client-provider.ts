@@ -34,6 +34,8 @@ export class NodeOAuthClientProvider implements OAuthClientProvider {
   private _clientInfo: OAuthClientInformationFull | undefined
   private authorizationServerMetadata: AuthorizationServerMetadata | undefined
   private protectedResourceMetadata: ProtectedResourceMetadata | undefined
+  /** Where the protected resource metadata was found at startup; read by connectToRemoteServer. */
+  readonly resourceMetadataUrl: string | undefined
   private wwwAuthenticateScope: string | undefined
   // Millis since epoch when the current tokens.json was last written. The MCP
   // SDK's OAuthTokens type doesn't carry this, so we persist it as a sibling
@@ -72,6 +74,7 @@ export class NodeOAuthClientProvider implements OAuthClientProvider {
     this._clientInfo = undefined
     this.authorizationServerMetadata = options.authorizationServerMetadata
     this.protectedResourceMetadata = options.protectedResourceMetadata
+    this.resourceMetadataUrl = options.resourceMetadataUrl
     this.wwwAuthenticateScope = options.wwwAuthenticateScope
 
     // When the operator pins --resource, it is authoritative. The SDK's

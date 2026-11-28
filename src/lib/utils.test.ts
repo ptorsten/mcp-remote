@@ -7,6 +7,7 @@ import {
   setupOAuthCallbackServerWithLongPoll,
   getServerUrlHash,
   adoptProbeAuthDiscovery,
+  seedAuthDiscovery,
 } from './utils'
 import { mkdtempSync, rmSync, readFileSync, existsSync } from 'fs'
 import { tmpdir } from 'os'
@@ -1741,5 +1742,52 @@ describe('Feature: Adopting probe transport auth discovery for finishAuth', () =
     // Then adoption still reports nothing to copy
     expect(adoptProbeAuthDiscovery(main, emptyProbe)).toBe(false)
     expect((main as any)._resourceMetadataUrl).toBeUndefined()
+  })
+})
+
+describe('Feature: Seeding a transport with the resource metadata URL found at startup', () => {
+  const makeTransport = (state: { _resourceMetadataUrl?: URL; _scope?: string } = {}) => state as unknown as Transport
+  const PRM = 'https://app.example.com/api/public/.well-known/oauth-protected-resource'
+
+  it('Scenario: A transport that never saw a 401 gets the URL found at startup', () => {
+    // Given a fresh transport (a session that starts with valid tokens)
+    const main = makeTransport()
+
+    // When seeding it with the URL startup discovery used
+    const seeded = seedAuthDiscovery(main, PRM)
+
+    // Then a later 401 on the GET stream runs the SDK auth flow against the right metadata
+    expect(seeded).toBe(true)
+    expect((main as any)._resourceMetadataUrl.href).toBe(PRM)
+  })
+
+  it('Scenario: Never overwrite a URL the transport captured itself', () => {
+    const main = makeTransport({ _resourceMetadataUrl: new URL('https://main.example.com/prm') })
+
+    expect(seedAuthDiscovery(main, PRM)).toBe(false)
+    expect((main as any)._resourceMetadataUrl.href).toBe('https://main.example.com/prm')
+  })
+
+  it('Scenario: Nothing found at startup, or a malformed URL, is a no-op', () => {
+    const main = makeTransport()
+
+    expect(seedAuthDiscovery(main, undefined)).toBe(false)
+    expect(seedAuthDiscovery(main, 'not a url')).toBe(false)
+    expect((main as any)._resourceMetadataUrl).toBeUndefined()
+  })
+
+  it('Scenario: A seeded transport still adopts the scope of the probe transport', () => {
+    // Given a main transport seeded at creation and a probe transport that received the 401
+    const main = makeTransport()
+    seedAuthDiscovery(main, PRM)
+    const probe = makeTransport({ _resourceMetadataUrl: new URL(PRM), _scope: 'openid email' })
+
+    // When adopting the probe transport's discovery state
+    const adopted = adoptProbeAuthDiscovery(main, probe)
+
+    // Then the URL is not copied again, and the scope is
+    expect(adopted).toBe(false)
+    expect((main as any)._resourceMetadataUrl.href).toBe(PRM)
+    expect((main as any)._scope).toBe('openid email')
   })
 })

@@ -183,6 +183,22 @@ export async function discoverProtectedResourceMetadata(
   resourceUrl: string,
   wwwAuthenticateHeader?: string,
 ): Promise<ProtectedResourceMetadata | undefined> {
+  return (await discoverProtectedResourceMetadataWithSource(resourceUrl, wwwAuthenticateHeader))?.metadata
+}
+
+/**
+ * Same discovery as {@link discoverProtectedResourceMetadata}, and also reports which URL
+ * served the metadata. Callers hand that URL to the SDK transports, whose own discovery
+ * only knows the standard well-known paths unless a 401 on a POST told them otherwise.
+ *
+ * @param resourceUrl The URL of the protected resource (MCP server)
+ * @param wwwAuthenticateHeader Optional WWW-Authenticate header from a 401 response
+ * @returns The metadata and the URL it was fetched from, or undefined when none was found
+ */
+export async function discoverProtectedResourceMetadataWithSource(
+  resourceUrl: string,
+  wwwAuthenticateHeader?: string,
+): Promise<{ metadata: ProtectedResourceMetadata; url: string } | undefined> {
   debugLog('Starting Protected Resource Metadata discovery', {
     resourceUrl,
     hasWWWAuthenticateHeader: !!wwwAuthenticateHeader,
@@ -197,7 +213,7 @@ export async function discoverProtectedResourceMetadata(
       })
       const metadata = await fetchProtectedResourceMetadataFromUrl(params.resourceMetadataUrl)
       if (metadata) {
-        return metadata
+        return { metadata, url: params.resourceMetadataUrl }
       }
       // If the URL from the header fails, fall through to well-known discovery
       debugLog('Failed to fetch from WWW-Authenticate URL, falling back to well-known discovery')
@@ -209,7 +225,7 @@ export async function discoverProtectedResourceMetadata(
   for (const url of wellKnownUrls) {
     const metadata = await fetchProtectedResourceMetadataFromUrl(url)
     if (metadata) {
-      return metadata
+      return { metadata, url }
     }
   }
 

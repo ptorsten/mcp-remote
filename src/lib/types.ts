@@ -39,6 +39,8 @@ export interface OAuthProviderOptions {
   authorizationServerMetadata?: AuthorizationServerMetadata
   /** Protected resource metadata (optional, discovered from 401 response) */
   protectedResourceMetadata?: ProtectedResourceMetadata
+  /** The URL the protected resource metadata was served from (handed to each transport) */
+  resourceMetadataUrl?: string
   /** Scope extracted from WWW-Authenticate header */
   wwwAuthenticateScope?: string
 }

@@ -3,6 +3,7 @@ import {
   parseWWWAuthenticateHeader,
   buildProtectedResourceMetadataUrls,
   discoverProtectedResourceMetadata,
+  discoverProtectedResourceMetadataWithSource,
   getAuthorizationServerUrl,
   type ProtectedResourceMetadata,
 } from './protected-resource-metadata'
@@ -285,6 +286,52 @@ describe('protected-resource-metadata', () => {
       expect(metadata?.authorization_servers).toEqual(['https://api.supabase.com'])
       expect(metadata?.scopes_supported).toContain('organizations:read')
       expect(metadata?.scopes_supported).toContain('database:write')
+    })
+  })
+
+  describe('discoverProtectedResourceMetadataWithSource', () => {
+    let originalFetch: typeof global.fetch
+    const mockMetadata: ProtectedResourceMetadata = {
+      resource: 'https://app.example.com/api/public/mcp',
+      authorization_servers: ['https://auth.example.com/auth/v1'],
+    }
+
+    beforeEach(() => {
+      originalFetch = global.fetch
+    })
+
+    afterEach(() => {
+      global.fetch = originalFetch
+    })
+
+    it('should report the WWW-Authenticate URL when it served the metadata', async () => {
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => mockMetadata })
+
+      const header = 'Bearer realm="mcp", resource_metadata="https://app.example.com/api/public/.well-known/oauth-protected-resource"'
+      const found = await discoverProtectedResourceMetadataWithSource('https://app.example.com/api/public/mcp', header)
+
+      expect(found).toEqual({ metadata: mockMetadata, url: 'https://app.example.com/api/public/.well-known/oauth-protected-resource' })
+    })
+
+    it('should report the well-known URL that answered when the header URL fails', async () => {
+      global.fetch = vi
+        .fn()
+        .mockImplementation(async (url: string) =>
+          url === 'https://app.example.com/.well-known/oauth-protected-resource'
+            ? { ok: true, status: 200, json: async () => mockMetadata }
+            : { ok: false, status: 401 },
+        )
+
+      const header = 'Bearer resource_metadata="https://app.example.com/broken"'
+      const found = await discoverProtectedResourceMetadataWithSource('https://app.example.com/api/public/mcp', header)
+
+      expect(found).toEqual({ metadata: mockMetadata, url: 'https://app.example.com/.well-known/oauth-protected-resource' })
+    })
+
+    it('should return undefined when nothing serves the metadata', async () => {
+      global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 406 })
+
+      expect(await discoverProtectedResourceMetadataWithSource('https://app.example.com/api/public/mcp')).toBeUndefined()
     })
   })
 
